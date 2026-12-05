@@ -37,3 +37,13 @@
 - Preserved the original conditional SHI safeguard: raw SHI ≥75 is capped at 74.9 when Altman Z″ is in distress, Ohlson output exceeds the internal 25% safeguard, or Benford KS exceeds its approximate critical value. This is distinct from metric classification (including Ohlson's original 0.50 cut-point).
 - Expanded metric Info panels and documentation with methodology references and limitations.
 - Kept financial statement calculations, metric formulas, debt sizing and scenario logic unchanged.
+
+
+## v3.1 – Concise metric classifications and cleaner indicator rows
+- Replaced explanatory sentences in metric status labels with concise, metric-specific classifications.
+- Replaced generic SHI band names with numeric labels (Below 40, 40 to <75, 75 and above).
+- Retained literature/model terminology where applicable (Altman distress/grey/safe zones; Benford conformity and KS terminology; accrual-led vs cash-flow-supported earnings).
+- Replaced verbose numeric-range descriptions beneath indicators with compact cut-off intervals.
+- For metrics without defensible universal bands, use concise peer-/trend-relative or descriptive labels; full reasoning and limitations remain in Info.
+- Removed misleading contribution bars from zero-weight DuPont display components and clarified that they are excluded from SHI.
+- Preserved financial formulas, classification boundaries, five SHI pillar weights and the conditional SHI safeguard.

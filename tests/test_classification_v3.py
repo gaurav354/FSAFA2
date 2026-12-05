@@ -30,7 +30,7 @@ def synthetic_financials():
 
 
 def run():
-    check(core.VERSION == 3, "core version should be 3")
+    check(core.VERSION == 3.1, "core version should be 3")
     check(set(core.CLASSIFICATIONS) == set(core.D), "every metric needs a classification definition")
     check(len(core.D) == 27, "expected 27 existing metric definitions")
     check(sum(1 for v in core.D.values() if v[8] > 0) == 22, "expected 22 SHI-weighted metrics")
@@ -47,19 +47,19 @@ def run():
         ("z", 2.99, "Grey zone"), ("z", 3.00, "Safe zone"),
         ("zpp", 1.09, "Distress zone"), ("zpp", 1.10, "Grey zone"),
         ("zpp", 2.60, "Grey zone"), ("zpp", 2.61, "Safe zone"),
-        ("ohl", .499, "Below original 0.50 model cut-off"),
-        ("ohl", .50, "At/above original 0.50 model cut-off"),
-        ("cr", .999, "Below 1.0x: current-liability shortfall"),
-        ("cr", 1.0, "At least 1.0x: book coverage"),
-        ("ocfr", -.001, "Negative operating cash flow"),
-        ("ocfr", 0, "Positive CFO, below current-liability coverage"),
-        ("ocfr", 1.0, "CFO at least equals current liabilities"),
-        ("sloan", 0, "CFO at/above net income"),
-        ("sloan", .001, "Net income exceeds CFO"),
-        ("bsa", 0, "NOA not increasing relative to base"),
-        ("bsa", .001, "Positive balance-sheet accrual"),
-        ("bf", 1.0, "KS statistic within 5% critical value"),
-        ("bf", 1.0001, "KS statistic exceeds 5% critical value"),
+        ("ohl", .499, "Below model cut-off"),
+        ("ohl", .50, "At/above model cut-off"),
+        ("cr", .999, "Current-liability shortfall"),
+        ("cr", 1.0, "Book coverage"),
+        ("ocfr", -.001, "Negative CFO"),
+        ("ocfr", 0, "Partial liability coverage"),
+        ("ocfr", 1.0, "Full liability coverage"),
+        ("sloan", 0, "Cash-flow supported"),
+        ("sloan", .001, "Accrual-led earnings"),
+        ("bsa", 0, "No NOA build-up"),
+        ("bsa", .001, "Positive NOA build-up"),
+        ("bf", 1.0, "Within KS critical value"),
+        ("bf", 1.0001, "Exceeds KS critical value"),
     ]
     for key, value, expected in cases:
         actual = core.classify(key, value)["status"]
@@ -67,23 +67,23 @@ def run():
 
     for profile in (core.GEN, core.CAP):
         adverse, favourable = core.thr("nde", profile)
-        check(core.classify("nde", favourable, profile)["status"] == "Within lower-leverage reference", "ND/EBITDA favourable boundary")
-        check(core.classify("nde", adverse, profile)["status"] == "Above analyst watch threshold", "ND/EBITDA adverse boundary")
+        check(core.classify("nde", favourable, profile)["status"] == "Lower leverage", "ND/EBITDA favourable boundary")
+        check(core.classify("nde", adverse, profile)["status"] == "Elevated leverage", "ND/EBITDA adverse boundary")
         adverse, favourable = core.thr("de", profile)
-        check(core.classify("de", favourable, profile)["status"] == "At/below lower-leverage reference", "D/E favourable boundary")
-        check(core.classify("de", adverse, profile)["status"] == "Above analyst watch threshold", "D/E adverse boundary")
+        check(core.classify("de", favourable, profile)["status"] == "Lower gearing", "D/E favourable boundary")
+        check(core.classify("de", adverse, profile)["status"] == "Elevated gearing", "D/E adverse boundary")
 
     check(core.classify("nde", 2.0, core.GEN, (2.5, 1.5))["customizable"], "custom threshold override should be supported")
-    check(core.band(39.99) == "Low SHI", "SHI low band")
-    check(core.band(40.0) == "Intermediate SHI", "SHI middle band lower edge")
-    check(core.band(75.0) == "High SHI", "SHI high band edge")
+    check(core.band(39.99) == "Below 40", "SHI low band")
+    check(core.band(40.0) == "40 to <75", "SHI middle band lower edge")
+    check(core.band(75.0) == "75 and above", "SHI high band edge")
 
     current, prior = synthetic_financials()
     benford = dict(n=150, ks=1.36/(150**.5), cutoff=1.36/(150**.5), mad=.005,
                    mad_class="Close", low_n=False)
     metrics = core.compute(current, prior, mcap=1200.0, benford=benford, profile=core.GEN)
     check(len(metrics) == 27, "compute should return all 27 metrics")
-    check(metrics["bf"]["status"] == "KS statistic within 5% critical value", "Benford KS exact critical boundary")
+    check(metrics["bf"]["status"] == "Within KS critical value", "Benford KS exact critical boundary")
     check(metrics["bf"]["mad_class"] == "Close" and metrics["bf"]["sample_n"] == 150, "MAD must remain separate from KS")
     index = core.shi(metrics)
     check(index["score"] is not None and 0 <= index["score"] <= 100, "SHI score range")
@@ -114,10 +114,10 @@ def run():
     check(plain["score"] == 90.0 and plain["cap"] is None, "no SHI safeguard when no flags exist")
     hi_metrics["zpp"]["status"] = "Distress zone"
     altman_capped = core.shi(hi_metrics)
-    check(altman_capped["score"] == 74.9 and altman_capped["status"] == "Intermediate SHI", "Altman safeguard")
+    check(altman_capped["score"] == 74.9 and altman_capped["status"] == "40 to <75", "Altman safeguard")
     hi_metrics["zpp"]["status"] = "Safe zone"
     hi_metrics["ohl"]["value"] = .30
-    hi_metrics["ohl"]["status"] = "Below original 0.50 model cut-off"
+    hi_metrics["ohl"]["status"] = "Below model cut-off"
     ohlson_capped = core.shi(hi_metrics)
     check(ohlson_capped["score"] == 74.9 and any("internal 25%" in x for x in ohlson_capped["cap"][1]),
           "Ohlson internal SHI safeguard is separate from 0.50 model cut-point")

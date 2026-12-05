@@ -22,7 +22,7 @@ Every section has a **Guide** (ⓘ) button beside its title. Click it for the pu
 
 ## 3. Overview tab
 - **Header:** company, ticker, financial year, data source, reporting basis, refresh time.
-- **SHI gauge and pillar scores:** SHI is 0–100; **Low SHI < 40, Intermediate SHI 40–75, High SHI ≥ 75** (internal dashboard bands, not external ratings). Click **Details** for every weight, score and contribution.
+- **SHI gauge and pillar scores:** SHI is 0–100; **Below 40, 40 to <75, and 75 or above** (internal dashboard bands, not external ratings). Click **Details** for every weight, score and contribution.
 - **KPI cards:** Altman Z″, uncalibrated Ohlson model output, cash-flow accrual ratio, debt/equity, interest coverage, ROCE, and basic and diluted EPS (₹ per share).
 - **Sections:** 1 Solvency (short term then long term) · 2 Distress scores · 3 Benford screen · 4 Earnings quality · 5 Profitability and DuPont.
 - **Each metric row:** value with a status tag (**metric-specific classification**), a score bar and the ranges. **Info** (ⓘ) shows the formula, the substituted calculation, every input value, the metric classification, the basis and source. **Limits** (⚙) appears only for editable profile-based reference boundaries.
@@ -77,6 +77,9 @@ Edit the shock table (revenue %, EBITDA margin in percentage points, interest ra
 4. The **result panel** appears directly under the inputs: **green = acceptable, amber = constrained, red = adverse**, with the maximum supportable loan, requested amount, binding constraint, pro-forma DSCR/ICR/leverage and year-1 debt-service headroom. Below it: the pass/fail checks and the maximum loan allowed by each covenant.
 
 ## 8. Metric guide
+
+**Reading classifications:** Metric rows use short, metric-specific labels (for example, *Distress zone*, *Grey zone*, *Safe zone*, *Debt-service shortfall* and *Accrual-led earnings*). The compact line beneath a metric shows the numerical boundary or the peer/trend context. Open **Info** for the full methodology, formula, source, caveats and interpretation. Where no accepted universal numerical bands exist, the dashboard deliberately uses a neutral peer-/trend-relative descriptor rather than inventing a favourable/adverse grade. DuPont driver rows are descriptive and excluded from the SHI; their bars are therefore not displayed.
+
 | Metric | Meaning |
 |---|---|
 | Current / time-adjusted current ratio | Short-term assets (with haircuts for slow receivables and inventory) against short-term liabilities |

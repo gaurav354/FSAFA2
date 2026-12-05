@@ -1,7 +1,7 @@
-# v3.0 Classification Redesign – Test Report
+# v3.1 Classification Redesign – Test Report
 
 **Project:** Credit Analyst Solvency Dashboard  
-**Build label:** 2026-12-05 · v3.0  
+**Build label:** 2026-12-05 · v3.1  
 **Test type:** Offline source, classification-engine and synthetic-data checks
 
 ## Executed tests
@@ -40,3 +40,10 @@ python tests/test_classification_v3.py
 ## Interpretation
 
 The checks validate the v3 metric-classification configuration, the tested boundary logic, the synthetic `compute()` output and SHI guardrail. They do not establish predictive validity, default calibration, fraud detection capability or suitability as a stand-alone credit rating. Profile thresholds, SHI interpolation anchors, SHI bands and the Ohlson 25% safeguard remain internal screening assumptions and are labelled as such in the dashboard documentation.
+
+
+## v3.1 presentation regression
+- Verified all 27 metric labels are concise; no long explanatory sentence is used as the row classification.
+- Fixed-cut-off ranges display numeric intervals only.
+- Zero-weight DuPont display metrics no longer show internal SHI bars.
+- SHI bands are labelled numerically (Below 40, 40 to <75, 75 and above), not with generic Low/Medium/High labels.

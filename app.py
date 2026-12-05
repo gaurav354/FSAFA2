@@ -8,18 +8,18 @@ def _versions():
         try: out[name] = getattr(__import__(fn), 'VERSION', 1)
         except Exception: out[name] = 0
     return out
-_v = _versions(); _old = [k for k, v in _v.items() if v < 3]
+_v = _versions(); _old = [k for k, v in _v.items() if v < (3.1 if k == 'core.py' else 3)]
 if _old:
-    st.error("Some project files in your repository are out of date: **" + ", ".join(_old) + "**. app.py (v3.0) needs the matching versions of ALL files. "
+    st.error("Some project files in your repository are out of date: **" + ", ".join(_old) + "**. app.py (v3.1) needs the matching versions of ALL files. "
              "Replace every file in the repository with the contents of the latest zip (app.py, core.py, yf_data.py, guide.py, companies.csv, USER_MANUAL.md, requirements.txt, render.yaml), commit, and let the app redeploy.")
     st.stop()
 from core import GEN, CAP, fmt
 from guide import INFO
 
 NAVY, TEAL, AMBER = '#0b2545', '#1b6f8a', '#b7791f'
-COL = {'good': '#1b7a43', 'caution': '#d9822b', 'risk': '#b3392f', 'neutral': '#1b6f8a', 'na': '#8a94a0', 'Low SHI': '#b3392f', 'Intermediate SHI': '#d9822b', 'High SHI': '#1b7a43'}
+COL = {'good': '#1b7a43', 'caution': '#d9822b', 'risk': '#b3392f', 'neutral': '#1b6f8a', 'na': '#8a94a0', 'Below 40': '#b3392f', '40 to <75': '#d9822b', '75 and above': '#1b7a43'}
 STC = {'good': 'green', 'caution': 'orange', 'risk': 'red', 'neutral': 'blue', 'na': 'gray'}
-SHI_COL = {'Low SHI': '#b3392f', 'Intermediate SHI': '#d9822b', 'High SHI': '#1b7a43'}
+SHI_COL = {'Below 40': '#b3392f', '40 to <75': '#d9822b', '75 and above': '#1b7a43'}
 st.markdown("""<style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 html, body, [class*="css"], .stMarkdown, button, input, textarea {font-family:'Inter',sans-serif !important}
@@ -133,7 +133,7 @@ with st.sidebar:
     if st.button("Refresh live data", use_container_width=True): st.cache_data.clear(); st.rerun()
     st.markdown("<div class='sbh'>Resources</div>", unsafe_allow_html=True)
     st.download_button("Download user manual", MANUAL, "Credit_Dashboard_User_Manual.md", "text/markdown", key="dl_side", use_container_width=True)
-    st.caption("Build 2026-12-05 · v3.0")
+    st.caption("Build 2026-12-05 · v3.1")
 
 st.markdown("<div class='hero'><h1>Credit Analyst Solvency Dashboard</h1><p>Can this company service its debt? Solvency, distress, earnings quality and debt capacity in one view.</p></div>", unsafe_allow_html=True)
 
@@ -220,9 +220,12 @@ def detail(m):
     if m['inputs']: st.table(pd.DataFrame([(a, f2(b)) for a, b in m['inputs']], columns=['Input (₹ crore unless stated)', 'Value']))
     st.markdown(f"**Result:** {fmt(m['value'], m['kind'])} → **:{STC.get(m.get('tone'), 'gray')}[{m['status']}]**")
     if m['score'] is not None:
-        st.markdown(f"**Metric classification:** {m.get('classification_ranges', 'Reference only')}")
-        st.caption(f"Continuous internal SHI contribution score: {m['score']:.1f}/100 · pillar weight: {m['weight'] if m['weight'] else 'display-only'}")
-        st.caption(f"Separate SHI interpolation reference values: {fmt(m['adv'], m['kind'])} and {fmt(m['exc'], m['kind'])}; these are scoring inputs, not necessarily the metric-classification cut-offs shown above.")
+        st.markdown(f"**Metric classification:** {m.get('classification_ranges', 'Peer / trend')}")
+        if m.get('weight', 0) > 0:
+            st.caption(f"Internal SHI contribution: {m['score']:.1f}/100 · pillar weight: {m['weight']}")
+            st.caption(f"Separate SHI interpolation anchors: {fmt(m['adv'], m['kind'])} and {fmt(m['exc'], m['kind'])}; these are scoring inputs, not necessarily the metric-classification cut-offs.")
+        else:
+            st.caption("DuPont display component; excluded from the SHI. Interpret against relevant peers and the company trend.")
         if m.get('custom'): st.warning(f"Custom profile reference boundaries in use. Defaults: {fmt(m['def_adv'], m['kind'])} and {fmt(m['def_exc'], m['kind'])}.")
     if m.get('mad_class'):
         st.markdown(f"**Separate Benford MAD result:** {m['mad_class']} (MAD {m['mad']:.4f}; N={m['sample_n']}).")
@@ -234,7 +237,7 @@ def row(m):
     col = COL.get(m.get('tone'), '#8a94a0'); c1, c2, c3, c4, c5 = st.columns([2.7, 1.8, 2.7, 1.15, 1.15])
     c1.markdown(f"<b>{m['name']}</b>{' <span class=pill style=background:#6b3fa0>CUSTOM</span>' if m.get('custom') else ''}", unsafe_allow_html=True)
     c2.markdown(f"<span class='val'>{fmt(m['value'], m['kind'])}</span><sub style='color:{col};font-weight:700'> {m['status']}</sub>", unsafe_allow_html=True)
-    if m['score'] is not None: c3.markdown(f"<div class='bar'><div style='width:{m['score']:.0f}%;background:{col}'></div></div><span class='small'>{m.get('range', '')}</span>", unsafe_allow_html=True)
+    if m['score'] is not None and m.get('weight', 0) > 0: c3.markdown(f"<div class='bar'><div style='width:{m['score']:.0f}%;background:{col}'></div></div><span class='small'>{m.get('range', '')}</span>", unsafe_allow_html=True)
     if m.get('customizable'):
         with pop(c4, "Limits", ":material/settings:", "⚙ Limits"): thr_editor(m)
     else:
@@ -273,12 +276,12 @@ with st.container(border=True):
         wt = pd.DataFrame([(m['pillar'], m['name'], m['weight'], None if m['score'] is None else round(m['score']), None if m['score'] is None else round(m['weight']*m['score']/100, 2)) for m in M.values() if m['weight']], columns=['Pillar', 'Metric', 'Weight', 'Score', 'Contribution'])
         st.dataframe(wt, hide_index=True, use_container_width=True)
         st.markdown("**Pillar weights:** short-term solvency 15 · long-term solvency 25 · distress 25 · earnings quality 20 · profitability 15.")
-        st.markdown(f"**Internal SHI bands:** Low SHI < {core.BANDS[0]} · Intermediate SHI {core.BANDS[0]}–{core.BANDS[1]} · High SHI ≥ {core.BANDS[1]}. These are dashboard interpretation bands, not external credit ratings. Raw weighted score {S['raw']:.1f}; displayed score {S['score']:.1f}; metric coverage {S['coverage']:.0%} (weights are re-normalised when a metric is unavailable).")
+        st.markdown(f"**Internal SHI bands:** Below {core.BANDS[0]} · {core.BANDS[0]} to <{core.BANDS[1]} · {core.BANDS[1]} and above. These are dashboard interpretation bands, not external credit ratings. Raw weighted score {S['raw']:.1f}; displayed score {S['score']:.1f}; metric coverage {S['coverage']:.0%} (weights are re-normalised when a metric is unavailable).")
         st.markdown("**Existing SHI safeguard:** a raw score ≥75 is capped at 74.9 when Altman Z″ is in its distress zone, the Ohlson model output exceeds the internal 25% safeguard, or the Benford KS test exceeds its approximate critical value. The 25% Ohlson safeguard is not the original model cut-point or a calibrated default probability.")
-        if S.get('cap'): st.warning("High-SHI safeguard applied: " + '; '.join(S['cap'][1]))
+        if S.get('cap'): st.warning("75+ SHI cap applied: " + '; '.join(S['cap'][1]))
         
     g2.markdown("<div class='kpi' style='border-left-color:#1b6f8a;min-height:0'><div class='n'>Internal SHI bands: Low &lt; 40 · Intermediate 40–75 · High ≥ 75</div></div>", unsafe_allow_html=True)
-    if S.get('cap'): g2.warning("High-SHI safeguard applied: " + '; '.join(S['cap'][1]))
+    if S.get('cap'): g2.warning("75+ SHI cap applied: " + '; '.join(S['cap'][1]))
     
     pf = go.Figure(go.Bar(x=list(S['pillars'].values()), y=list(S['pillars'].keys()), orientation='h', marker_color=[SHI_COL[core.band(v)] for v in S['pillars'].values()], text=[f"{v:.0f}" for v in S['pillars'].values()], textposition='inside'))
     style_fig(pf, 'Pillar scores (0–100)', 'Score (0 = worst, 100 = best)', None, 190); pf.update_layout(margin=dict(l=0, r=10, t=36, b=0), xaxis=dict(range=[0, 100]), yaxis=dict(autorange='reversed'), showlegend=False); g3.plotly_chart(pf, use_container_width=True)
@@ -426,7 +429,7 @@ def tab_scenario():
     od = pd.DataFrame(out)
     st.dataframe(od.style.format({'SHI (0–100)': '{:.1f}', 'DSCR (x)': '{:.2f}', 'ICR (x)': '{:.2f}', 'Net debt / EBITDA (x)': '{:.2f}', 'Altman Z″': '{:.2f}', 'Ohlson output (uncalibrated)': '{:.1%}', 'CFO (₹ cr)': '{:,.0f}', 'PAT (₹ cr)': '{:,.0f}'}, na_rep='n/a'), hide_index=True, use_container_width=True)
     fs = go.Figure(go.Bar(x=od['Scenario'], y=od['SHI (0–100)'], marker_color=[SHI_COL[b] for b in od['Band']], text=[f"{v:.1f}" for v in od['SHI (0–100)']], textposition='outside', name='SHI'))
-    fs.add_hline(y=40, line_dash='dot', annotation_text='Low SHI below 40', annotation_position='bottom right'); fs.add_hline(y=75, line_dash='dot', annotation_text='High SHI from 75', annotation_position='top right')
+    fs.add_hline(y=40, line_dash='dot', annotation_text='SHI below 40', annotation_position='bottom right'); fs.add_hline(y=75, line_dash='dot', annotation_text='SHI 75 and above', annotation_position='top right')
     style_fig(fs, 'Solvency Health Index by scenario', 'Scenario', 'SHI (0–100)', 330); fs.update_yaxes(range=[0, 100]); fs.update_layout(showlegend=False); st.plotly_chart(fs, use_container_width=True)
 
 def tab_sensitivity():
@@ -483,7 +486,7 @@ def tab_wizard():
     pf_nde = (cur['net_debt'] + amt) / cur['ebitda'] if cur['ebitda'] else None
     caps, bind, maxloan = core.loan_capacity(cur, cf_path, wr, cov_dscr, cov_icr, cov_nde, ex_ds)
     headroom = (cf_path[0] / cov_dscr - ex_ds) if cf_path else None
-    checks = [("SHI is not in the low internal band", S['status'] != 'Low SHI', f"{S['score']:.0f} ({S['status']})"), ("Altman Z″ is not in the distress zone", M['zpp']['status'] != 'Distress zone', fmt(M['zpp']['value'], 'n')),
+    checks = [("SHI is not below 40", S['status'] != 'Below 40', f"{S['score']:.0f} ({S['status']})"), ("Altman Z″ is not in the distress zone", M['zpp']['status'] != 'Distress zone', fmt(M['zpp']['value'], 'n')),
               (f"Pro-forma year-1 DSCR ≥ {cov_dscr}", pf_dscr is not None and pf_dscr >= cov_dscr, fmt(pf_dscr, 'x')), (f"Pro-forma ICR (EBITDA ÷ interest) ≥ {cov_icr}", pf_icr is not None and pf_icr >= cov_icr, fmt(pf_icr, 'x')),
               (f"Pro-forma net debt / EBITDA ≤ {cov_nde}", pf_nde is not None and pf_nde <= cov_nde, fmt(pf_nde, 'x')), ("Requested loan ≤ maximum supportable loan", amt <= maxloan, f"maximum ₹{maxloan:,.0f} cr"),
               ("Benford screen not failed", not (bf and not bf['low_n'] and bf['fail']), 'not run' if not bf else ('deviation' if bf['fail'] else 'within tolerance'))]
