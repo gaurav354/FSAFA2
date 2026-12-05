@@ -5,6 +5,7 @@ from datetime import date
 import numpy as np, pandas as pd
 from scipy.optimize import linprog
 
+VERSION = 3
 CR = 1e7  # NSE integrated filings are in rupees -> crore
 X = '{http://www.xbrl.org/2003/instance}'
 XD = 'http://xbrl.org/2006/xbrldi'
@@ -75,7 +76,7 @@ def extract_fin(t: dict, eps_key='BasicEarningsLossPerShareFromContinuingAndDisc
     return f
 
 # ----------------------------------------------------------------------------- metric definitions
-# key: (name, pillar, higher_is_better, adverse, excellent, worst/lo, best/hi, fmt, weight, formula)
+# key: (name, pillar, higher_is_better, SHI low-score reference, SHI high-score reference, worst/lo, best/hi, fmt, weight, formula)
 GEN, CAP = 'General', 'Capital-intensive (utilities, infra, power, telecom)'
 D = {
  # short-term solvency / liquidity (15)
@@ -89,11 +90,11 @@ D = {
  'icr':  ('Interest Coverage (ICR)', 'Long-term Solvency', 1, 2.0, 4.0, 0, 8, 'x', 6, 'EBIT ÷ Finance costs'),
  'nde':  ('Net Debt / EBITDA', 'Long-term Solvency', 0, 4.0, 2.0, 7, 0, 'x', 5, '(Borrowings − Cash − Bank − Cur.Inv) ÷ EBITDA'),
  'de':   ('Debt / Equity', 'Long-term Solvency', 0, 2.0, 1.0, 4, 0, 'x', 4, 'Borrowings ÷ Total Equity'),
- 'ffod': ('FFO / Total Debt', 'Long-term Solvency', 1, .15, .30, 0, .5, '%', 3, '(PAT + Depreciation) ÷ Borrowings'),
+ 'ffod': ('Net Cash Accrual Proxy / Borrowings', 'Long-term Solvency', 1, .15, .30, 0, .5, '%', 3, '(PAT + Depreciation) ÷ Borrowings (simplified proxy; not agency-defined FFO)'),
  # distress (25)
- 'zpp':  ('Altman Z″ (emerging / non-mfg)', 'Distress Scores', 1, 1.10, 2.60, -1, 5, 'n', 9, '6.56·X1 + 3.26·X2 + 6.72·X3 + 1.05·X4'),
+ 'zpp':  ('Altman Z″ (non-manufacturing version)', 'Distress Scores', 1, 1.10, 2.60, -1, 5, 'n', 9, '6.56·X1 + 3.26·X2 + 6.72·X3 + 1.05·X4'),
  'z':    ('Altman Z (listed manufacturer)', 'Distress Scores', 1, 1.81, 2.99, -1, 5, 'n', 6, '1.2·X1 + 1.4·X2 + 3.3·X3 + 0.6·X4 + 1.0·X5  (X4 uses market cap)'),
- 'ohl':  ('Ohlson O-Score → P(distress)', 'Distress Scores', 0, .25, .05, .8, 0, '%', 10, 'P = e^T ÷ (1+e^T)'),
+ 'ohl':  ('Ohlson model-implied distress probability (uncalibrated)', 'Distress Scores', 0, .25, .05, .8, 0, '%', 10, 'P = e^T ÷ (1+e^T)'),
  # earnings quality (20)
  'sloan':('Sloan Ratio (TATA)', 'Earnings Quality', 0, .10, .05, .25, -.10, '%', 6, '(Net Income − CFO) ÷ Average Total Assets'),
  'bsa':  ('Balance-Sheet Accrual Ratio', 'Earnings Quality', 0, .10, .05, .25, -.05, '%', 5, 'ΔNOA ÷ Average NOA'),
@@ -115,12 +116,83 @@ D = {
 CAP_OVR = {'cr': (.8, 1.2), 'tacr': (.7, 1.0), 'ocfr': (.15, .35), 'dscr': (1.0, 1.3), 'icr': (1.75, 3.0), 'nde': (5.5, 3.5), 'de': (3.0, 1.5),
            'ffod': (.10, .20), 'ato': (.2, .4), 'emu': (5.0, 3.0), 'pm': (.04, .10), 'roce': (.07, .12), 'em_': (.15, .30)}
 PILLAR_W = {'Short-term Solvency': 15, 'Long-term Solvency': 25, 'Distress Scores': 25, 'Earnings Quality': 20, 'Profitability': 15}
-BANDS = (40, 75)  # SHI / score: <40 Adverse, 40-75 Decent, >=75 Excellent
+BANDS = (40, 75)  # Internal SHI bands only; not external credit-rating thresholds
+
+# Metric classification is deliberately separate from the SHI interpolation anchors in D.
+# cuts are ascending numerical boundaries; labels/tones describe each resulting interval.
+# 'profile' metrics use the existing General / Capital-intensive analyst reference points.
+CLASSIFICATIONS = {
+    'cr': dict(mode='fixed', cuts=[1.0], labels=['Below 1.0x: current-liability shortfall', 'At least 1.0x: book coverage'], tones=['risk','caution'], basis='Arithmetic coverage boundary: current assets are below/at least current liabilities. This is not a universal safe-liquidity standard.', source='CRISIL Ratings, Corporate Rating Criteria (March 2026), liquidity section; agency methodology treats current ratio with working-capital cycle and cash-flow context.'),
+    'tacr': dict(mode='fixed', cuts=[1.0], labels=['Below 1.0x: adjusted-asset shortfall', 'At least 1.0x: adjusted book coverage'], tones=['risk','caution'], basis='Arithmetic boundary only. The 80% receivables and 40% inventory haircuts are dashboard analyst assumptions, not an external standard.', source='Dashboard-defined adjusted ratio; CRISIL (2026) discusses current ratio alongside inventory/receivable days and GCA.'),
+    'ocfr': dict(mode='fixed', cuts=[0.0,1.0], labels=['Negative operating cash flow', 'Positive CFO, below current-liability coverage', 'CFO at least equals current liabilities'], tones=['risk','caution','good'], basis='Cash-flow interpretation: zero distinguishes negative from positive CFO; 1.0x is arithmetic coverage of current liabilities, not a rating-agency band.', source='CRISIL Ratings (March 2026) and ICRA (July 2025) assess cash generation and liquidity in context; neither establishes a universal OCFR scale.'),
+    'dir': dict(mode='reference', labels=['Peer / trend comparison'], tones=['neutral'], basis='No universal days-based cut-off is established for all industries. Compare with the company history, operating cash-cost profile and peers.', source='Financial ratio analysis practice: defensive interval is interpreted with operating context; no universal credit-rating band adopted.'),
+    'cce': dict(mode='fixed', cuts=[0.0], labels=['Negative CFO relative to EBITDA', 'Non-negative CFO relative to EBITDA'], tones=['risk','caution'], basis='Directional cash-conversion description only. Values above 1.0x can reflect working-capital releases and are not automatically superior.', source='No universal credit-rating cut-off; compare CFO conversion with earnings, working-capital movements and peers.'),
+    'dscr': dict(mode='fixed', cuts=[1.0], labels=['Below 1.0x: reported debt-service shortfall', 'At least 1.0x: reported debt-service coverage'], tones=['risk','caution'], basis='1.0x is the arithmetic break-even for this dashboard formula (CFO ÷ interest paid plus gross repayments). Lender and rating-agency DSCR definitions differ.', source='CRISIL Ratings, Corporate Rating Criteria (March 2026), modified CDSCR; ICRA, Corporate Rating Methodology (July 2025), DSCR definition and indicative coverage analysis.'),
+    'icr': dict(mode='fixed', cuts=[1.0], labels=['Below 1.0x: EBIT does not cover finance costs', 'At least 1.0x: EBIT covers finance costs'], tones=['risk','caution'], basis='1.0x is the arithmetic break-even for dashboard EBIT ÷ reported finance costs. Rating agencies may use PBDIT/interest or operating profit/interest and adjust lease/finance charges.', source='CRISIL Ratings (March 2026), interest coverage definition; ICRA (July 2025), coverage ratios.'),
+    'nde': dict(mode='profile', side='left-good', labels=['Within lower-leverage reference', 'Between analyst reference points', 'Above analyst watch threshold'], tones=['good','caution','risk'], basis='The cut-offs are dashboard screening assumptions, not rating-agency rating bands. Rating agencies adjust debt, cash, EBITDA and assess sector/peer context.', source='ICRA (July 2025) and Fitch Corporate Rating Criteria (January 2026) use adjusted leverage measures and sector-relative analysis; their definitions are not identical to this dashboard ratio.'),
+    'de': dict(mode='profile', side='left-good', labels=['At/below lower-leverage reference', 'Between analyst reference points', 'Above analyst watch threshold'], tones=['good','caution','risk'], basis='Dashboard screening assumptions only. Capital structure tolerance differs by industry, cash-flow stability, asset backing and debt maturity.', source='ICRA (July 2025) evaluates adjusted gearing / indebtedness ratios; those definitions are not identical to plain Borrowings ÷ Total Equity.'),
+    'ffod': dict(mode='profile', labels=['Below dashboard reference', 'Between analyst reference points', 'At/above dashboard reference'], tones=['risk','caution','good'], basis='This is (PAT + depreciation) ÷ borrowings, a simplified net-cash-accrual proxy. It is not the same as agency-defined FFO / Total Debt.', source='CRISIL (March 2026) uses net cash accruals / total debt; ICRA (July 2025) defines FFO using operating cash flows less interest paid.'),
+    'zpp': dict(mode='fixed', cuts=[1.10,2.60], labels=['Distress zone', 'Grey zone', 'Safe zone'], tones=['risk','caution','good'], basis='Altman non-manufacturing Z″ zones: below 1.10 distress; 1.10–2.60 grey; above 2.60 safe. The code uses the non-manufacturing four-factor form without the +3.25 emerging-market constant.', source='Altman, E. I., Hartzell, J., & Peck, M. (1995), Emerging Market Corporate Bonds: A Scoring System; Altman, E. I. (2018), A Fifty-Year Retrospective on Credit Risk Models, the Altman Z-Score Family of Models.'),
+    'z': dict(mode='fixed', cuts=[1.81,2.99], labels=['Distress zone', 'Grey zone', 'Safe zone'], tones=['risk','caution','good'], basis='Original Altman Z classification for listed manufacturing firms: below 1.81 distress; 1.81–2.99 grey; above 2.99 safe. Not suitable for every business model.', source='Altman, E. I. (1968). Financial ratios, discriminant analysis and the prediction of corporate bankruptcy. The Journal of Finance, 23(4), 589–609.'),
+    'ohl': dict(mode='fixed', cuts=[0.50], labels=['Below original 0.50 model cut-off', 'At/above original 0.50 model cut-off'], tones=['caution','risk'], basis="0.50 is the original model binary classification cut-point; it is not proof of default nor a calibration claim for Indian firms. Dashboard scaling (TA in ₹ crore and GNP index set to 100) is not validated against the original estimation sample.", source='Ohlson, J. A. (1980). Financial ratios and the probabilistic prediction of bankruptcy. Journal of Accounting Research, 18(1), 109–131. Singh & Mishra (2016), Re-estimation and comparisons of alternative accounting-based bankruptcy prediction models for Indian companies.'),
+    'sloan': dict(mode='fixed', cuts=[0.0], side='left', labels=['CFO at/above net income', 'Net income exceeds CFO'], tones=['good','caution'], basis='Directional accrual diagnostic only. Positive accruals can be normal in growing businesses; persistence, working capital and peers matter. No universal cut-off.', source='Sloan, R. G. (1996). Do stock prices fully reflect information in accruals and cash flows about future earnings? The Accounting Review, 71(3), 289–315.'),
+    'bsa': dict(mode='fixed', cuts=[0.0], side='left', labels=['NOA not increasing relative to base', 'Positive balance-sheet accrual'], tones=['neutral','caution'], basis='Directional change in net operating assets, not a universal earnings-quality rating. Capital expenditure and growth can increase NOA; interpret with business model and history.', source='Richardson, S. A., Sloan, R. G., Soliman, M. T., & Tuna, İ. (2005). Accrual reliability, earnings persistence and stock prices. Journal of Accounting and Economics, 39(3), 437–485; CFA Institute, International Financial Statement Analysis (2nd ed.).'),
+    'cfa': dict(mode='fixed', cuts=[0.0], side='left', labels=['Cash flows at/above net income', 'Net income exceeds CFO + CFI'], tones=['good','caution'], basis='Directional accrual diagnostic only; reported CFI may include treasury investments. No universal numerical cut-off.', source='Richardson et al. (2005); CFA Institute, International Financial Statement Analysis (2nd ed.).'),
+    'bf': dict(mode='fixed', cuts=[1.0], side='left', labels=['KS statistic within 5% critical value', 'KS statistic exceeds 5% critical value'], tones=['good','caution'], basis='KS ÷ (1.36/√N): ≤1.0 does not exceed this approximate 5% critical value; >1.0 exceeds it. This flags distributional deviation, not fraud. MAD is classified separately using Nigrini first-digit conformity bands.', source='Nigrini, M. J. (2012). Benford’s Law: Applications for forensic accounting, auditing, and fraud detection. Wiley; Nigrini first-digit MAD bands (Close ≤0.006; Acceptable ≤0.012; Marginal ≤0.015; Non-conformity >0.015).'),
+    'patg': dict(mode='fixed', cuts=[0.0], labels=['Negative PAT growth', 'Non-negative PAT growth'], tones=['risk','caution'], basis='Direction-only classification. No universal annual growth threshold; base effects and negative prior-year PAT can make the ratio difficult to interpret.', source='No universal credit-rating threshold; compare multi-year earnings, business cycle and peers.'),
+    'pm': dict(mode='profile', labels=['Below profile reference', 'Between profile reference points', 'Above profile reference'], tones=['caution','neutral','good'], basis='Profit margins are sector- and business-model-dependent. General and Capital-intensive limits are dashboard analyst reference points, not universal thresholds.', source='ICRA (July 2025) states profitability margins are compared with sector peers and business risk.'),
+    'roce': dict(mode='profile', labels=['Below profile reference', 'Between profile reference points', 'Above profile reference'], tones=['caution','neutral','good'], basis='ROCE is sector-sensitive. ICRA published indicative strong/weak reference points, but its capital-employed definition uses average/adjusted capital employed; dashboard uses EBIT ÷ (year-end total assets − current liabilities), so direct equivalence is not claimed.', source='ICRA, Corporate Rating Methodology (July 2025), ROCE discussion and indicative reference levels.'),
+    'epsg': dict(mode='fixed', cuts=[0.0], labels=['Negative EPS growth', 'Non-negative EPS growth'], tones=['risk','caution'], basis='Direction-only classification. Growth can be misleading when prior-year EPS is negative or close to zero; inspect the underlying EPS values.', source='No universal credit-rating threshold; compare the multi-year EPS trajectory and earnings quality.'),
+    'roe': dict(mode='fixed', cuts=[0.0], labels=['Negative ROE', 'Non-negative ROE'], tones=['risk','caution'], basis='Sign-only diagnostic. Positive ROE is not automatically strong: leverage, equity base, one-off items and average-vs-closing equity matter.', source='DuPont / corporate finance analysis; no universal cross-industry threshold.'),
+    'tb': dict(mode='reference', labels=['Display only – no universal band'], tones=['neutral'], basis='DuPont driver shown for decomposition only; not independently classified.', source='Display-only decomposition.'),
+    'ib': dict(mode='reference', labels=['Display only – no universal band'], tones=['neutral'], basis='DuPont driver shown for decomposition only; not independently classified.', source='Display-only decomposition.'),
+    'em_': dict(mode='reference', labels=['Peer / trend comparison'], tones=['neutral'], basis='EBIT margins vary materially by industry and business model. Use peer group and multi-year trend.', source='ICRA (July 2025) compares operating margins with sector peers.'),
+    'ato': dict(mode='reference', labels=['Peer / trend comparison'], tones=['neutral'], basis='Asset turnover is business-model dependent; compare within a relevant sector and across time.', source='DuPont analysis; no universal credit-rating band.'),
+    'emu': dict(mode='reference', labels=['Display only – no universal band'], tones=['neutral'], basis='Equity multiplier describes financial leverage; interpretation depends on asset mix, off-balance-sheet exposure and industry.', source='DuPont analysis; no universal credit-rating band.'),
+}
 
 def thr(key, profile):
     d = D[key]; a, e = d[3], d[4]
     if profile == CAP and key in CAP_OVR: a, e = CAP_OVR[key]
     return a, e
+
+def is_customizable(key):
+    return CLASSIFICATIONS.get(key, {}).get('mode') == 'profile'
+
+def classify(key, val, profile=GEN, custom=None):
+    cfg = CLASSIFICATIONS.get(key, {'mode':'reference','labels':['Reference only'],'tones':['neutral'],'basis':'No universal category established.','source':'Not available.'})
+    mode = cfg['mode']
+    if mode == 'reference':
+        return dict(status=cfg['labels'][0], tone=cfg['tones'][0], classification_basis=cfg['basis'], classification_source=cfg['source'], classification_ranges='No universal numerical bands applied.', customizable=False)
+    if mode == 'profile':
+        a, e = thr(key, profile)
+        if custom: a, e = custom
+        hb = bool(D[key][2])
+        if hb:
+            cuts = [a, e]
+            idx = 0 if val < a else 1 if val < e else 2
+        else:
+            cuts = [e, a]
+            idx = 0 if val <= e else 1 if val < a else 2
+        labels = cfg['labels']; tones = cfg['tones']
+        parts = [f"≤ {fmt(e, D[key][7])}", f"between {fmt(e, D[key][7])} and {fmt(a, D[key][7])}", f"≥ {fmt(a, D[key][7])}"] if not hb else [f"< {fmt(a, D[key][7])}", f"{fmt(a, D[key][7])} to < {fmt(e, D[key][7])}", f"≥ {fmt(e, D[key][7])}"]
+        if not hb: parts = [f"≤ {fmt(e, D[key][7])}", f"> {fmt(e, D[key][7])} to < {fmt(a, D[key][7])}", f"≥ {fmt(a, D[key][7])}"]
+        return dict(status=labels[idx], tone=tones[idx], classification_basis=cfg['basis'], classification_source=cfg['source'], classification_ranges=' · '.join(parts), customizable=True)
+    cuts = cfg.get('cuts', [])
+    side = cfg.get('side', 'right')
+    if key == 'z':
+        idx = 0 if val < cuts[0] else 1 if val <= cuts[1] else 2
+    elif key == 'zpp':
+        idx = 0 if val < cuts[0] else 1 if val <= cuts[1] else 2
+    else:
+        idx = int(np.searchsorted(cuts, val, side=side))
+    ranges = []
+    for i, label in enumerate(cfg['labels']):
+        if not cuts: ranges.append(label)
+        elif i == 0: ranges.append(f"{'≤' if side == 'left' else '<'} {fmt(cuts[0], D[key][7])}")
+        elif i == len(cfg['labels'])-1: ranges.append(f"> {fmt(cuts[-1], D[key][7])}" if key in ('z','zpp') or side == 'left' else f"≥ {fmt(cuts[-1], D[key][7])}")
+        else: ranges.append(f"{fmt(cuts[i-1], D[key][7])} to {'≤' if key in ('z','zpp') else '<'} {fmt(cuts[i], D[key][7])}")
+    return dict(status=cfg['labels'][idx], tone=cfg['tones'][idx], classification_basis=cfg['basis'], classification_source=cfg['source'], classification_ranges=' · '.join(f"{cfg['labels'][i]}: {ranges[i]}" for i in range(len(ranges))), customizable=False)
 
 def fmt(v, kind):
     if v is None or (isinstance(v, float) and (math.isnan(v) or math.isinf(v))): return 'n/a'
@@ -132,7 +204,7 @@ def make(key, val, inputs, calc, profile=GEN, note='', ovr=None):
     custom = bool(ovr and key in ovr)
     if custom:
         a, e = ovr[key]
-        if hb:                                   # keep interpolation anchors ordered around custom limits
+        if hb:
             if lo >= a: lo = a - (e - a)
             if hi <= e: hi = e + (e - a)
         else:
@@ -140,19 +212,19 @@ def make(key, val, inputs, calc, profile=GEN, note='', ovr=None):
             if hi >= e: hi = e - (a - e)
     m = dict(key=key, name=nm, pillar=pill, value=val, kind=kind, weight=w, formula=formula, inputs=inputs, calc=calc, hb=bool(hb), adv=a, exc=e, note=note, custom=custom, def_adv=da, def_exc=de)
     if val is None or (isinstance(val, float) and (math.isnan(val) or math.isinf(val))):
-        m.update(value=None, status='N/A', score=None); return m
+        m.update(value=None, status='N/A', tone='na', score=None, classification_ranges='Not available', classification_basis='', classification_source='', customizable=is_customizable(key)); return m
+    # SHI score remains continuous and retains the existing internal interpolation anchors.
     if hb:
-        st = 'Adverse' if val < a else 'Excellent' if val >= e else 'Decent'
         sc = float(np.interp(val, [lo, a, e, hi], [0, BANDS[0], BANDS[1], 100]))
     else:
-        st = 'Adverse' if val > a else 'Excellent' if val <= e else 'Decent'
         sc = float(np.interp(-val, [-lo, -a, -e, -hi], [0, BANDS[0], BANDS[1], 100]))
-    m.update(status=st, score=sc)
-    m['range'] = (f"Adverse: {'<' if hb else '>'} {fmt(a, kind)}  |  Decent: between  |  Excellent: {'≥' if hb else '≤'} {fmt(e, kind)}")
+    cls = classify(key, val, profile, ovr.get(key) if ovr and key in ovr and is_customizable(key) else None)
+    m.update(status=cls['status'], tone=cls['tone'], score=sc, classification_ranges=cls['classification_ranges'], classification_basis=cls['classification_basis'], classification_source=cls['classification_source'], customizable=cls['customizable'])
+    m['range'] = cls['classification_ranges']
     return m
 
 def band(score):
-    return 'Adverse' if score < BANDS[0] else 'Excellent' if score >= BANDS[1] else 'Decent'
+    return 'Low SHI' if score < BANDS[0] else 'High SHI' if score >= BANDS[1] else 'Intermediate SHI'
 
 # ----------------------------------------------------------------------------- metrics engine
 def sdiv(a, b):
@@ -173,7 +245,7 @@ def compute(c, p, mcap=None, benford=None, profile=GEN, ovr=None):
     add(mk_('ocfr', sdiv(c['cfo'], c['cl']), [('CFO', c['cfo']), ('Current liabilities', c['cl'])], f"{c['cfo']} ÷ {c['cl']:,.0f}", profile))
     dir_ = sdiv(c['liquid'] + c['rec'], cashopex / 365 if cashopex else None)
     add(mk_('dir', dir_, [('Cash+Bank+Cur.Inv', c['liquid']), ('Receivables', c['rec']), ('Cash opex (Expenses − Dep.)', cashopex)], f"({c['liquid']:,.0f}+{c['rec']:,.0f}) ÷ ({cashopex:,.0f}/365)" if cashopex else '', profile))
-    add(mk_('cce', sdiv(c['cfo'], c['ebitda']), [('CFO', c['cfo']), ('EBITDA', c['ebitda'])], f"{c['cfo']} ÷ {c['ebitda']:,.0f}", profile))
+    add(mk_('cce', sdiv(c['cfo'], c['ebitda']), [('CFO', c['cfo']), ('EBITDA', c['ebitda'])], f"{c['cfo']} ÷ {c['ebitda']:,.0f}", profile, 'Interpret only when EBITDA is positive and normalised; the ratio can be distorted by negative EBITDA or temporary working-capital releases.'))
     # --- long-term
     ds = c['int_paid'] + c['repay']
     add(mk_('dscr', sdiv(c['cfo'], ds), [('CFADS (CFO)', c['cfo']), ('Interest paid', c['int_paid']), ('Borrowings repaid (gross, cash-flow stmt)', c['repay'])], f"{c['cfo']} ÷ ({c['int_paid']:,.0f}+{c['repay']:,.0f})", profile,
@@ -188,7 +260,7 @@ def compute(c, p, mcap=None, benford=None, profile=GEN, ovr=None):
     zi = [('WC ÷ TA (X1)', X1), ('Reserves ÷ TA (X2) [retained-earnings proxy]', X2), ('EBIT ÷ TA (X3)', X3), ('Book equity ÷ TL (X4)', X4)]
     zpp = None if None in (X1, X2, X3, X4) else 6.56*X1 + 3.26*X2 + 6.72*X3 + 1.05*X4
     add(mk_('zpp', zpp, zi, f"6.56×{X1:.3f} + 3.26×{X2:.3f} + 6.72×{X3:.3f} + 1.05×{X4:.3f}" if zpp is not None else '', profile,
-             'Retained earnings is not tagged in XBRL; "Other equity" (reserves & surplus) is used as proxy. Distress < 1.10, Grey 1.10–2.60, Safe > 2.60.'))
+             'Retained earnings is not tagged in XBRL; Other equity (reserves and surplus) is used as a proxy. This is the non-manufacturing Z″ form without the +3.25 emerging-market constant; proxy use and Indian-company calibration are limitations.'))
     mv = sdiv(mcap, c['tl']); X5 = sdiv(c['rev'], c['ta'])
     z = None if None in (X1, X2, X3, mv, X5) else 1.2*X1 + 1.4*X2 + 3.3*X3 + .6*mv + X5
     add(mk_('z', z, zi[:3] + [('Market cap ÷ TL (X4)', mv), ('Sales ÷ TA (X5)', X5)], f"1.2×{X1:.3f}+1.4×{X2:.3f}+3.3×{X3:.3f}+0.6×{mv:.3f}+1.0×{X5:.3f}" if z is not None else 'Needs market cap from Yahoo Finance', profile,
@@ -197,8 +269,8 @@ def compute(c, p, mcap=None, benford=None, profile=GEN, ovr=None):
     T = (-1.32 - .407*math.log(c['ta']/100) + 6.03*c['tl']/c['ta'] - 1.43*wc/c['ta'] + .0757*c['cl']/c['ca'] - 1.72*(1 if c['tl'] > c['ta'] else 0)
          - 2.37*ni/c['ta'] - 1.83*ffo/c['tl'] + .285*(1 if (ni < 0 and ni0 < 0) else 0) - .521*(ni - ni0)/(abs(ni)+abs(ni0)+1e-9)) if c['ca'] and c['ta'] else None
     P = None if T is None else 1/(1+math.exp(-T))
-    add(mk_('ohl', P, [('O-score T', T), ('Total assets', c['ta']), ('Total liabilities', c['tl']), ('WC', wc), ('CL/CA', sdiv(c['cl'], c['ca'])), ('FFO/TL', sdiv(ffo, c['tl'])), ('NI t / t-1', f"{ni:,.0f} / {ni0:,.0f}")],
-             f"T = {T:.3f};  P = e^T/(1+e^T)" if T is not None else '', profile, 'GNP price index set to 100; TA in ₹ crore.'))
+    add(mk_('ohl', P, [('O-score T', T), ('Total assets', c['ta']), ('Total liabilities', c['tl']), ('WC', wc), ('CL/CA', sdiv(c['cl'], c['ca'])), ('Cash-accrual proxy / total liabilities', sdiv(ffo, c['tl'])), ('NI t / t-1', f"{ni:,.0f} / {ni0:,.0f}")],
+             f"T = {T:.3f};  P = e^T/(1+e^T)" if T is not None else '', profile, 'Original Ohlson SIZE uses assets scaled by a GNP price-level index. This implementation fixes the index at 100 and uses TA in ₹ crore; the output is therefore an uncalibrated model-implied probability for Indian companies, not a validated PD. Original model cut-off: 0.50.'))
     # --- earnings quality
     avgTA = (c['ta'] + p['ta'])/2; avgNOA = (c['noa'] + p['noa'])/2
     add(mk_('sloan', sdiv(None if c['cfo'] is None else c['pat'] - c['cfo'], avgTA), [('Net income', c['pat']), ('CFO', c['cfo']), ('Avg total assets', avgTA)], f"({c['pat']:,.0f} − {c['cfo']}) ÷ {avgTA:,.0f}", profile))
@@ -217,17 +289,19 @@ def compute(c, p, mcap=None, benford=None, profile=GEN, ovr=None):
     add(m_cfa)
     if benford and not benford.get('low_n'):
         r = benford['ks'] / benford['cutoff']
-        add(mk_('bf', r, [('N (numbers tested)', benford['n']), ('KS statistic', benford['ks']), ('Cut-off 1.36/√N', benford['cutoff']), ('MAD', benford['mad'])], f"{benford['ks']:.4f} ÷ {benford['cutoff']:.4f}", profile,
-                 'Anomaly screen, not proof of manipulation. A ratio above 1.0 means the digit pattern deviates from Benford’s distribution at the 5% level.'))
+        mbf = mk_('bf', r, [('N (numbers tested)', benford['n']), ('KS statistic', benford['ks']), ('Cut-off 1.36/√N', benford['cutoff']), ('MAD', benford['mad'])], f"{benford['ks']:.4f} ÷ {benford['cutoff']:.4f}", profile,
+                  'Anomaly screen, not proof of manipulation. KS ÷ (1.36/√N) above 1.0 exceeds the approximate 5% critical value. MAD conformity class is reported separately using four first-digit bands.')
+        mbf['mad'] = benford['mad']; mbf['mad_class'] = benford['mad_class']; mbf['sample_n'] = benford['n']
+        add(mbf)
     else:
         add(mk_('bf', None, [], '', profile))
     # --- profitability
     g = lambda a, b: None if not b else a/b - 1
-    add(mk_('patg', g(c['pat'], p['pat']), [('PAT t', c['pat']), ('PAT t-1', p['pat'])], f"{c['pat']:,.0f} ÷ {p['pat']:,.0f} − 1", profile))
+    add(mk_('patg', g(c['pat'], p['pat']), [('PAT t', c['pat']), ('PAT t-1', p['pat'])], f"{c['pat']:,.0f} ÷ {p['pat']:,.0f} − 1", profile, 'Growth arithmetic is hard to interpret when prior-year PAT is negative or close to zero; inspect the underlying amounts and multi-year trend.'))
     add(mk_('pm', sdiv(c['pat'], c['rev']), [('PAT', c['pat']), ('Revenue', c['rev'])], f"{c['pat']:,.0f} ÷ {c['rev']:,.0f}", profile))
     ce = c['ta'] - c['cl']
     add(mk_('roce', sdiv(c['ebit'], ce), [('EBIT', c['ebit']), ('Capital employed (TA−CL)', ce)], f"{c['ebit']:,.0f} ÷ {ce:,.0f}", profile))
-    add(mk_('epsg', g(c['eps'], p['eps']) if c['eps'] is not None and p['eps'] else None, [('EPS t (₹)', c['eps']), ('EPS t-1 (₹)', p['eps'])], f"{c['eps']} ÷ {p['eps']} − 1", profile))
+    add(mk_('epsg', g(c['eps'], p['eps']) if c['eps'] is not None and p['eps'] else None, [('EPS t (₹)', c['eps']), ('EPS t-1 (₹)', p['eps'])], f"{c['eps']} ÷ {p['eps']} − 1", profile, 'Growth arithmetic is hard to interpret when prior-year EPS is negative or close to zero; inspect underlying EPS and share-count changes.'))
     tb, ib, em, ato, emu = sdiv(c['pat'], c['pbt']), sdiv(c['pbt'], c['ebit']), sdiv(c['ebit'], c['rev']), sdiv(c['rev'], c['ta']), sdiv(c['ta'], c['equity'])
     roe = sdiv(c['pat'], c['equity'])
     add(mk_('roe', roe, [('Tax burden', tb), ('Interest burden', ib), ('EBIT margin', em), ('Asset turnover', ato), ('Equity multiplier', emu)], f"{tb:.3f} × {ib:.3f} × {em:.3f} × {ato:.3f} × {emu:.3f}" if None not in (tb, ib, em, ato, emu) else '', profile,
@@ -246,13 +320,23 @@ def shi(M):
     ps = {k: v[0]/v[1] for k, v in pill.items()}
     num = sum(v[0] for v in pill.values()); den = sum(v[1] for v in pill.values())
     raw = num/den if den else None
+    # Preserve the dashboard's pre-existing SHI guardrail: a raw High SHI is
+    # capped just below 75 when a major distress/forensic flag is present.
+    # The 25% Ohlson guardrail is an internal SHI safeguard, NOT the Ohlson
+    # model's 0.50 binary cut-point or a calibrated Indian probability.
     cap = None
-    if raw is not None:
+    if raw is not None and raw >= BANDS[1]:
         flags = []
-        if M['zpp']['status'] == 'Adverse': flags.append('Altman Z″ in distress zone')
-        if M['ohl']['status'] == 'Adverse': flags.append('Ohlson P(distress) > 25%')
-        if M['bf']['status'] == 'Adverse': flags.append('Benford test failed')
-        if flags and raw >= BANDS[1]: cap = (BANDS[1]-0.1, flags)
+        if M.get('zpp', {}).get('status') == 'Distress zone':
+            flags.append('Altman Z″ in distress zone')
+        ohl_val = M.get('ohl', {}).get('value')
+        if ohl_val is not None and ohl_val > .25:
+            flags.append('Ohlson model output above internal 25% SHI guardrail')
+        bf_val = M.get('bf', {}).get('value')
+        if bf_val is not None and bf_val > 1.0:
+            flags.append('Benford KS statistic exceeds the approximate 5% critical value')
+        if flags:
+            cap = (BANDS[1] - .1, flags)
     final = None if raw is None else min(raw, cap[0]) if cap else raw
     return dict(score=final, raw=raw, status=None if final is None else band(final), pillars=ps, cap=cap, coverage=den/sum(m['weight'] for m in M.values() if m['weight']) if den else 0)
 

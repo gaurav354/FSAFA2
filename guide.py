@@ -1,33 +1,34 @@
 """Contextual guidance shown in the (i) pop-ups. Plain strings (Markdown)."""
+VERSION = 3
 INFO = {}
 INFO['overview'] = """
 **A. Purpose** – A one-screen credit health check of the selected company: can it service its debt, is it drifting towards distress, and can its earnings be trusted?
 
-**B. How to use** – Read the Solvency Health Index (SHI) and KPI cards first, then the *Watch-list* (adverse metrics) and *Strengths*. Scroll through the five blocks: solvency, distress, Benford screen, earnings quality, profitability. Click **ⓘ** beside any metric for its formula and the numbers used, and **⚙** to change its Adverse / Excellent limits.
+**B. How to use** – Read the Solvency Health Index (SHI) and KPI cards first, then the *Elevated-risk indicators*, *Review / borderline indicators* and *Favourable indicators*. Scroll through the five blocks: solvency, distress, Benford screen, earnings quality and profitability. Click **Info** beside a metric for its calculation, classification methodology and source. **Limits** appears only for dashboard profile-based reference boundaries.
 
-**C. Basis of values** – All figures are *company-reported* amounts (₹ crore) from Yahoo Finance (live) or from the NSE XML files you upload, for the two latest financial years. Ratios, scores and the SHI are *calculated* from them. The threshold limits and SHI weights are *default analyst assumptions* that you can override. Market capitalisation is fetched live (or typed in the sidebar).
+**C. Basis of values** – All figures are *company-reported* amounts (₹ crore) from Yahoo Finance (live) or from the NSE XML files you upload, for the two latest financial years. Ratios, scores and the SHI are *calculated* from them. Metric classifications use a mix of original model zones, arithmetic break-even points, directional diagnostics and explicitly labelled dashboard reference points. The continuous SHI scoring anchors, profile thresholds and retained SHI safeguard are dashboard assumptions. Market capitalisation is fetched live (or typed in the sidebar).
 
-**D. Method** – Each metric is converted to a 0–100 score between its worst, Adverse, Excellent and best anchors; the SHI is the weighted average (weights: long-term solvency 25, distress 25, earnings quality 20, short-term solvency 15, profitability 15). Key terms: *CFO* – cash flow from operations; *EBITDA* – earnings before interest, tax, depreciation and amortisation; *CFADS* – cash flow available for debt service; *DSCR* – CFADS ÷ (interest + principal); *ICR* – EBIT ÷ interest.
+**D. Method** – Each metric contributes a continuous 0–100 *internal scoring value* using profile-specific interpolation anchors; the SHI is the weighted average (weights: long-term solvency 25, distress 25, earnings quality 20, short-term solvency 15, profitability 15). This score is separate from the metric's evidence-based classification. The SHI is an internal screening index, not a rating-agency rating. Key terms: *CFO* – cash flow from operations; *EBITDA* – earnings before interest, tax, depreciation and amortisation; *CFADS* – cash flow available for debt service; *DSCR* – dashboard CFO ÷ (interest paid + gross repayments); *ICR* – dashboard EBIT ÷ finance costs.
 
-**E. Interpretation** – SHI below 40 = Adverse, 40–75 = Decent, 75 or above = Excellent. A decent index with an adverse DSCR or liquidity metric still needs structuring (shorter tenor, covenants, security). Treat Benford and accrual results as prompts for investigation, not as proof of manipulation.
+**E. Interpretation** – Internal SHI below 40 = Low SHI, 40–75 = Intermediate SHI, 75 or above = High SHI. These boundaries are dashboard interpretations and have not been validated against default data. The original safeguard is retained: if raw SHI is at least 75, distress in Altman Z″, Ohlson output above the internal 25% safeguard, or Benford KS above its critical value caps displayed SHI at 74.9. The Ohlson 25% safeguard is not its original model cut-point or a calibrated probability. Always review individual distress, coverage and liquidity measures even when the SHI is high. Treat Benford and accrual results as prompts for investigation, not as proof of manipulation.
 """
 INFO['solvency'] = """
 **Purpose** – Tests whether the company can meet obligations falling due soon (short-term) and over the loan life (long-term).
 
-**Metrics** – Short-term: current ratio, time-adjusted current ratio (cash and liquid investments 100%, receivables 80%, inventory 40%), operating cash-flow ratio, defensive interval, cash conversion (CFO ÷ EBITDA). Long-term: DSCR, interest coverage, net debt ÷ EBITDA, debt ÷ equity, FFO ÷ debt.
+**Metrics** – Short-term: current ratio, time-adjusted current ratio (cash and liquid investments 100%, receivables 80%, inventory 40%), operating cash-flow ratio, defensive interval, cash conversion (CFO ÷ EBITDA). Long-term: DSCR, interest coverage, net debt ÷ EBITDA, debt ÷ equity, net-cash-accrual proxy ÷ borrowings (PAT + depreciation; not agency-defined FFO).
 
 **Units / basis** – ₹ crore, latest financial year, reported figures. DSCR uses CFO as CFADS and *gross* debt repaid, so it is conservative for borrowers who routinely refinance.
 
-**Reading it** – Liquidity metrics below the Adverse limit mean near-term payment risk even if profits are high. A DSCR below 1.0 means operating cash did not cover interest plus repayments in the year.
+**Reading it** – A current-ratio or adjusted-current-ratio result below 1.0x indicates a book-coverage shortfall, but liquidity also depends on asset quality, working-capital cycle and available funding. A DSCR below 1.0 means operating cash did not cover interest plus repayments in the year.
 """
 INFO['distress'] = """
 **Purpose** – Statistical early-warning scores that combine several ratios into one distress signal.
 
-**Models** – *Altman Z″* (emerging-market / non-manufacturing form; distress < 1.10, grey 1.10–2.60, safe > 2.60), *Altman Z* (listed manufacturers; needs market capitalisation), *Ohlson O-score* converted to a probability of distress.
+**Models** – *Altman Z″* (non-manufacturing four-factor form used in this dashboard; distress < 1.10, grey 1.10–2.60, safe > 2.60; the +3.25 emerging-market constant is not included), *Altman Z* (listed manufacturers; needs market capitalisation), and *Ohlson O-score* with the original 0.50 binary cut-point. The Ohlson output is not calibrated as an Indian-company probability of default.
 
-**Basis** – Computed from reported balance-sheet and income-statement figures. "Other equity" (reserves) proxies retained earnings; the Ohlson size term uses total assets in ₹ crore with a price index of 100.
+**Basis** – Computed from reported balance-sheet and income-statement figures. "Other equity" (reserves) proxies retained earnings. Ohlson's original size variable uses assets scaled by a GNP price-level index; this implementation fixes the index at 100 and expresses assets in ₹ crore, so the output is an uncalibrated model-implied indicator.
 
-**Reading it** – Scores were estimated on other economies and periods; use them to rank and monitor, and combine with cash-flow evidence.
+**Reading it** – Model zones and cut-points are not a substitute for local validation. An Indian-sample study found improved prediction after re-estimation and cautioned that coefficients are sensitive to time periods and financial conditions. Combine model outputs with current cash-flow, liquidity and sector analysis.
 """
 INFO['benford'] = """
 **Purpose** – A forensic screen. In naturally occurring financial data, about 30% of amounts start with 1 and about 5% with 9. Large departures can point to rounding, estimation, aggregation or manipulation.
@@ -45,7 +46,7 @@ INFO['earnings'] = """
 
 **Adjusted CFI** – Reported CFI can include moves in liquid funds, deposits and marketable securities. If you enter the *net treasury-investment flow* in the panel below, CFI is adjusted to **operating capex & M&A CFI** = reported CFI − treasury flow, and the ratio is labelled *(adjusted)*. The data sources do not separate these flows reliably, so nothing is adjusted unless you enter a figure.
 
-**Reading it** – Lower is better. Both accrual ratios high = serious concern; one high = investigate (capex-heavy firms show high balance-sheet accruals by construction).
+**Reading it** – These are directional accrual diagnostics, not universal pass/fail bands. Positive accruals mean earnings exceed the respective cash-flow/operating-asset measure; this can occur in ordinary growth and working-capital cycles. Examine persistence, receivables, inventory, capital expenditure and peer/company trends before drawing an earnings-quality conclusion.
 """
 INFO['profitability'] = """
 **Purpose** – Shows the earnings engine behind repayment capacity.
@@ -105,5 +106,14 @@ INFO['wizard'] = """
 **E. Interpretation** – Green = all checks pass; amber = constrained (reduce amount or tighten structure); red = adverse (fails several checks or no capacity).
 """
 INFO['thresholds'] = """
-Each metric has **Adverse**, **Decent** and **Excellent** zones. Use ⚙ to change the Adverse and Excellent limits; Decent is the range between them. For *higher-is-better* metrics Adverse < Excellent; for *lower-is-better* metrics Adverse > Excellent. Invalid or overlapping limits are rejected. Changes apply to the selected company and profile in this session and update the score and SHI immediately.
+Metric classifications are not forced into a common number of bands. Fixed model cut-offs and arithmetic boundaries (for example Altman zones, the Ohlson 0.50 model cut-point, Benford KS and 1.0x coverage break-even points) are not editable. **Limits** appears for selected profile-based metrics only; those reference boundaries are dashboard analyst assumptions, not universal rating-agency thresholds. Invalid ordering is rejected. Valid changes apply to the selected company and profile in this session and update the metric interpretation and continuous SHI score immediately. The metric classification and SHI contribution score remain conceptually distinct.
+"""
+
+INFO['classification_method'] = """
+### Metric-specific classification approach
+The dashboard uses different classification structures because the metrics do not share one accepted universal scale. Altman Z and Z″ use model zones; the Ohlson model uses its original 0.50 binary cut-point but is uncalibrated for Indian rupee data in this implementation; Benford MAD has four first-digit conformity bands and KS is a separate statistical test. Coverage ratios use arithmetic break-even boundaries. Leverage and profitability reference points are labelled as dashboard assumptions or peer comparisons where definitions and sector context differ.
+
+Key references: Altman (1968), *The Journal of Finance*, 23(4), 589–609; Ohlson (1980), *Journal of Accounting Research*, 18(1), 109–131; Sloan (1996), *The Accounting Review*, 71(3), 289–315; Richardson et al. (2005), *Journal of Accounting and Economics*, 39(3), 437–485; CRISIL Ratings, *Corporate Rating Criteria* (March 2026); ICRA, *Corporate Rating Methodology* (July 2025); Nigrini (2012), *Benford’s Law*, Wiley.
+
+These metrics support preliminary screening. They do not independently determine a credit rating, default probability or fraud conclusion.
 """

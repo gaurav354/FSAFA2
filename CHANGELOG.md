@@ -28,3 +28,12 @@
 ## Testing
 **Executed (offline, with the Streamlit calls stubbed and Yahoo data simulated – no internet in the build environment):** full script run for XML and Yahoo-shaped data, blank and filled covenants, prefilled cash flows, manual CFO, CFI adjustment, valid/invalid custom thresholds, low-N Benford, missing EPS, odd interest/zero equity, capital-intensive profile, per-company state isolation; schedule formatting (normal, infinite, empty); direction-aware threshold effects; wizard capacity; Benford sample (leaf filter, alias de-duplication, quarterly/annual rule); EPS block; Excel export; compile of all Python files; search for removed wording.
 **Not executed – please verify manually on the deployed site:** live Yahoo fetches for TCS, BHEL and Marico (EPS availability, quarterly Benford sample size, Marico CFI lines); pop-up open/close behaviour; chart rendering in the browser; download buttons; Render deployment.
+
+
+## v3.0 – Metric-specific methodology redesign
+- Replaced universal Adverse/Decent/Excellent metric labels with metric-specific classifications.
+- Added model-specific Altman Z/Z″ zones, original Ohlson 0.50 cut-point caveat, Benford MAD/KS separation, arithmetic coverage boundaries, directional accrual/growth interpretations and profile/peer references.
+- Separated metric classifications from continuous internal SHI scores; preserved the five SHI pillar weights and internal 40/75 score bands.
+- Preserved the original conditional SHI safeguard: raw SHI ≥75 is capped at 74.9 when Altman Z″ is in distress, Ohlson output exceeds the internal 25% safeguard, or Benford KS exceeds its approximate critical value. This is distinct from metric classification (including Ohlson's original 0.50 cut-point).
+- Expanded metric Info panels and documentation with methodology references and limitations.
+- Kept financial statement calculations, metric formulas, debt sizing and scenario logic unchanged.
